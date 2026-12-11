@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lupa-agent"
+version = "0.20.0"
+description = "Lupa agent for Python: watch lines, blocks and exceptions in a running program without restarting it"
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "Apache-2.0" }
+dependencies = []
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "License :: OSI Approved :: Apache Software License",
+  "Topic :: Software Development :: Debuggers",
+]
+
+[tool.setuptools]
+packages = ["lupa_agent", "lupa_agent.boot"]
