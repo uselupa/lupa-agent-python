@@ -6,4 +6,4 @@ Test:
 
     python3 -m unittest discover -s tests -t .
 
-Part of [Lupa](https://github.com/lupa-dev/lupa).
+Part of [Lupa](https://github.com/uselupa/lupa).
