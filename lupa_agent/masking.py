@@ -12,6 +12,10 @@ MASK = "***"
 _FRAGMENTS = ("password", "passwd", "passphrase", "pwd", "secret", "token", "apikey", "authorization",
               "credential", "privatekey", "cardnumber", "cvv", "cvc", "ssn", "cookie", "sessionid", "sessionkey")
 _WHOLE_NAMES = frozenset(("pin", "pan", "auth", "otp"))
+_START_NAMES = _FRAGMENTS + tuple(_WHOLE_NAMES)
+_names = list(_START_NAMES)   # what the server's Settings page says is hidden; starts as the built-in list
+_rules_version = 0
+_shapes = {"email": True, "phone": True, "card": True, "iban": True, "token": True, "urlLogin": True}
 _extra_names = set()   # each entry: words joined by a space
 _shown_names = set()   # empty: show everything that is not masked
 _personal = True
@@ -51,23 +55,60 @@ def scrub_personal(on):
     _personal = bool(on)
 
 
+def rules_version():
+    """Which version of the server's rules this agent holds; 0 for the built-in rules."""
+    return _rules_version
+
+
+def apply(config):
+    """Takes the rules saved on the server's Settings page. An unreadable setting changes nothing."""
+    global _names, _rules_version, _shapes
+    try:
+        names = [_norm(str(item)) for item in config.get("names") or ()]
+        shown = [_words(str(item)) for item in config.get("showOnly") or ()]
+        shapes = config.get("shapes") or {}
+        _shapes = {key: shapes.get(key) is not False for key in _shapes}
+        _names = [name for name in names if name]
+        _shown_names.clear()
+        _shown_names.update(word for word in shown if word)
+        _rules_version = int(config.get("version") or 0)
+    except Exception:
+        pass   # keep the rules in force: a setting that cannot be read must not loosen anything
+
+
 def reset():
     """Back to the built-in rules alone."""
-    global _personal
+    global _personal, _names, _rules_version, _shapes
     _extra_names.clear()
     _shown_names.clear()
     _personal = True
+    _names = list(_START_NAMES)
+    _rules_version = 0
+    _shapes = {key: True for key in _shapes}
+
+
+def _norm(name):
+    return name.lower().replace("_", "").replace("-", "").replace("$", "").replace(" ", "").strip()
 
 
 def sensitive(name):
-    normalized = name.lower().replace("_", "").replace("-", "").replace("$", "").strip()
-    if normalized in _WHOLE_NAMES:
-        return True
+    normalized = _norm(name)
+    words = None
+    for entry in _names:
+        if len(entry) >= 5:
+            if entry in normalized:
+                return True
+        else:
+            # a short name such as "pin" must be the whole name or a whole word: "shipping" is not "pin"
+            if words is None:
+                words = " " + _words(name) + " "
+            if normalized == entry or " " + entry + " " in words:
+                return True
     if _extra_names:
         words = " " + _words(name) + " "
         if any(" " + extra + " " in words for extra in _extra_names):
             return True
-    return any(fragment in normalized for fragment in _FRAGMENTS)
+    return False
 
 
 def hidden(name):
@@ -99,11 +140,21 @@ def scrub(text):
     """Replaces card numbers, web tokens, credentials, e-mail addresses and phone numbers inside text."""
     if len(text) < 6:
         return text
-    if _personal and _PHONE_ALONE.fullmatch(text.strip()):
+    phone = _personal and _shapes["phone"]
+    email = _personal and _shapes["email"]
+    if phone and _PHONE_ALONE.fullmatch(text.strip()):
         return MASK
-    result = _URL_LOGIN.sub(MASK, _JWT.sub(MASK, text))
-    if _personal:
+    result = text
+    if _shapes["token"]:
+        result = _JWT.sub(MASK, result)
+    if _shapes["urlLogin"]:
+        result = _URL_LOGIN.sub(MASK, result)
+    if email:
         result = _EMAIL.sub(MASK, result)
+    if phone:
         result = _PHONE_IN_TEXT.sub(MASK, result)
-    result = _BEARER.sub(lambda match: match.group(1) + " " + MASK, result)
+    if _shapes["token"]:
+        result = _BEARER.sub(lambda match: match.group(1) + " " + MASK, result)
+    if not _shapes["card"]:
+        return result
     return _CARD.sub(lambda match: MASK if _luhn(match.group()) else match.group(), result)

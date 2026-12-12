@@ -50,9 +50,8 @@ What a capture shows is shaped for these frameworks:
 - Framework exceptions that carry no message show what they store:
   `HTTPException{status_code=404, detail="no such order"}`.
 - A WSGI environment also carries the variables of the process, where database addresses and keys
-  live; only the entries that describe the request are shown. Cookies, session ids and
-  `Authorization` headers are masked, and so is the name and password inside an address such as
-  `postgres://name:password@host`.
+  live; only the entries that describe the request are shown. Whether cookies,
+  session ids and `Authorization` headers are masked depends on the names listed on the server's Settings page.
 
 A view module that Django has not imported yet (it imports them on the first request) shows as
 waiting; the watch is placed within a quarter of a second of the import.
@@ -84,10 +83,11 @@ its events off.
 - It never runs the program's own code to look at a value: no `__repr__`, `__str__`, property or
   query. Objects are written attribute by attribute from what the instance stores; a subclass of a
   built-in container or text type is read with the built-in type's own methods, not the subclass's.
-- Values under sensitive names (`password`, `token`, `secret`, `api_key`, `card_number` and the
-  like), and text shaped like a card number, a web token, an e-mail address or a phone number, are
-  masked inside the process. `LUPA_MASK=iban,salary` adds names; `LUPA_SHOW=order,total` shows only
-  the names listed; `LUPA_PII=show` keeps e-mail addresses and phone numbers.
+- Values under the names listed on the server's Settings page are masked inside the process. That list
+  starts empty, so fill it in (`password`, `token`, `secret`, `api_key`, `email`) before watching real
+  traffic. Until the agent has reached the server it masks sensitive-looking names, card numbers, web
+  tokens, e-mail addresses and phone numbers. `LUPA_MASK=iban,salary` adds names; `LUPA_SHOW=order,total` shows only
+  the names listed; `LUPA_PII=show` leaves e-mail addresses and phone numbers out of those starting rules.
 - An exception watch passes the very same exception on. It reports an exception when it leaves a
   function of the watched module, not when it is caught inside it.
 

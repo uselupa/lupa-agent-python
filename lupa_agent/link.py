@@ -8,7 +8,7 @@ import time
 import urllib.request
 import uuid
 
-from . import probes
+from . import masking, probes
 
 INTERVAL = 2.0
 MAX_EVENTS_PER_SYNC = 200
@@ -70,7 +70,7 @@ class Link:
         reports = probes.reports() + [{"id": probe_id, "status": "FAILED", "hits": 0, "note": why} for probe_id, why in self.refused.items()]
         events = probes.events_after(self.sent, MAX_EVENTS_PER_SYNC)
         request = {"agent": self.agent, "app": self.app, "host": socket.gethostname(), "pid": os.getpid(), "language": "python",
-                   "probes": reports,
+                   "probes": reports, "masking": masking.rules_version(),
                    "events": [{"time": event["time"], "probe": event["probe"], "location": event["location"], "text": event["text"]} for event in events]}
         if self.commit:
             request["commit"] = self.commit
@@ -105,6 +105,8 @@ class Link:
         for name in response.get("describe") or ():
             if len(self.outlines) < 5 and isinstance(name, str):
                 self.outlines.append(probes.outline(name))
+        if isinstance(response.get("masking"), dict):
+            masking.apply(response["masking"])
         self.reconcile(response.get("probes") or ())
 
     def reconcile(self, wanted):
