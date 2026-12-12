@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "lupa-agent"
-version = "0.39.0"
+version = "0.39.1"
 description = "Lupa agent for Python: watch lines, blocks and exceptions in a running program without restarting it"
 readme = "README.md"
 requires-python = ">=3.12"
