@@ -6,7 +6,7 @@ on:
   # A pull request, also one from a fork, starts ci, and that starts this. Nothing is checked out and
   # nothing from the event is used.
   workflow_run:
-    workflows: [ci]
+    workflows: [ci, description]
     types: [requested]
   issues:
     types: [opened, reopened, closed, labeled, assigned, unassigned]
@@ -30,3 +30,18 @@ jobs:
         run: |
           if [ -z "$GH_TOKEN" ]; then echo "no ROBOT_TOKEN: the robot will notice on its own schedule"; exit 0; fi
           gh workflow run community.yml --repo uselupa/lupa --ref main
+
+  # Puts "needs info" on a pull request that does not say how it was tested, and takes it off again.
+  description:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Look at the descriptions
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/description.py" https://raw.githubusercontent.com/uselupa/lupa/main/.github/scripts/description.py
+          python3 "$RUNNER_TEMP/description.py" "$GITHUB_REPOSITORY"
