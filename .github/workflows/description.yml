@@ -1,10 +1,10 @@
-# Runs when a pull request is opened or its description is edited. It does nothing itself: the community
+# Runs when a pull request is opened, pushed to or its description is edited. It does nothing itself: the community
 # workflow starts after it, with the rights to set the "needs info" label, which a run for a fork does not have.
 name: description
 
 on:
   pull_request:
-    types: [opened, reopened, edited, ready_for_review]
+    types: [opened, reopened, edited, synchronize, ready_for_review]
 
 permissions: {}
 
