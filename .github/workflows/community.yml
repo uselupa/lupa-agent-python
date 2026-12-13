@@ -46,6 +46,7 @@ jobs:
       - name: Look at the descriptions
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/description.py" https://raw.githubusercontent.com/uselupa/lupa/main/.github/scripts/description.py
+          gh api repos/uselupa/lupa/contents/.github/scripts/description.py -H "Accept: application/vnd.github.raw" > "$RUNNER_TEMP/description.py"
           python3 "$RUNNER_TEMP/description.py" "$GITHUB_REPOSITORY"
