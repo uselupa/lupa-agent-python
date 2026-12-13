@@ -10,6 +10,8 @@ on:
     types: [requested]
   issues:
     types: [opened, reopened, closed, labeled, assigned, unassigned]
+  issue_comment: # "I'm on it" on an issue, or "done" on a pull request
+    types: [created]
   workflow_dispatch:
 
 permissions: {}
@@ -31,7 +33,8 @@ jobs:
           if [ -z "$GH_TOKEN" ]; then echo "no ROBOT_TOKEN: the robot will notice on its own schedule"; exit 0; fi
           gh workflow run community.yml --repo uselupa/lupa --ref main
 
-  # Puts "needs info" on a pull request that does not say how it was tested, and takes it off again.
+  # Puts "needs info" on a pull request that does not say how it was tested or whose author did not write on
+  # the issue, assigns the author, and takes the label off again.
   description:
     runs-on: ubuntu-latest
     timeout-minutes: 5
