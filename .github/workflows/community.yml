@@ -3,9 +3,11 @@
 name: community
 
 on:
-  # Safe with pull requests from forks: nothing is checked out and nothing from the event is used.
-  pull_request_target:
-    types: [opened, reopened, closed]
+  # A pull request, also one from a fork, starts ci, and that starts this. Nothing is checked out and
+  # nothing from the event is used.
+  workflow_run:
+    workflows: [ci]
+    types: [requested]
   issues:
     types: [opened, reopened, closed, labeled, assigned, unassigned]
   workflow_dispatch:
