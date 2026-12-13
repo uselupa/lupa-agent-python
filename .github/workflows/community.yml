@@ -1,0 +1,30 @@
+# Tells the community robot in uselupa/lupa that an issue or a pull request changed here, so the
+# roadmap board and the cards in Slack follow within a minute.
+name: community
+
+on:
+  # Safe with pull requests from forks: nothing is checked out and nothing from the event is used.
+  pull_request_target:
+    types: [opened, reopened, closed]
+  issues:
+    types: [opened, reopened, closed, labeled, assigned, unassigned]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: community
+  cancel-in-progress: true
+
+jobs:
+  tell:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Start the robot
+        env:
+          # A fine-grained token for uselupa/lupa only, with one permission: Actions, read and write.
+          GH_TOKEN: ${{ secrets.ROBOT_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then echo "no ROBOT_TOKEN: the robot will notice on its own schedule"; exit 0; fi
+          gh workflow run community.yml --repo uselupa/lupa --ref main
