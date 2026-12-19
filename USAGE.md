@@ -97,6 +97,9 @@ its events off.
 - Lines at the top level of a module run once, at import, and cannot be watched; watches go on
   lines inside functions.
 - A function written entirely on one line, or a lambda, is reported when it starts.
+- A capture made inside a lambda or comprehension body carries its scope in the location,
+  the way Java writes `Class.lambda`: `orders.<lambda>:11` is the body running, `orders:11` the
+  line that hands the lambda over. Plain functions and methods add nothing to the location.
 - Code that is not loaded yet shows as waiting and is picked up when its module is imported.
 - No command line of its own yet: watches are set from the server's web screen or its HTTP interface.
 - Checked with plain scripts, threads, generators, async functions, FastAPI on uvicorn and Django
