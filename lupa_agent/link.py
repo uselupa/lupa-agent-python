@@ -102,6 +102,10 @@ class Link:
             self.outlines = []
         if modules is not None:
             self.modules_sent = len(modules)
+        if response.get("sendClasses") is True:
+            # The server has no names for this application, for example after its restart.
+            self.modules_sent = -1
+            self.syncs = 0
         for name in response.get("describe") or ():
             if len(self.outlines) < 5 and isinstance(name, str):
                 self.outlines.append(probes.outline(name))
