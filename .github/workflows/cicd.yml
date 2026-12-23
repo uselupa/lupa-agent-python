@@ -1,24 +1,42 @@
 # The one pipeline of this repository. Every Lupa repository has the same file name, the same name and the same flow:
 #   Checks -> test
+#   Checks -> CodeQL
+#   Community, on its own: issues, comments and a regular check. It never runs for the code of a pull request,
+#   because it may write to the repository.
 # Checks looks at the workflow files, the links in the guides and the Kubernetes manifests in them.
 name: CI/CD
+# Runs of the community job say so in the list; every other run keeps the title of its commit or pull request.
+run-name: "${{ github.event_name == 'issues' && format('Community: issue {0}', github.event.issue.number) || github.event_name == 'issue_comment' && format('Community: comment on {0}', github.event.issue.number) || github.event_name == 'schedule' && 'Regular check' || inputs.robot && 'Community: asked by another repository' || '' }}"
 
 on:
   push:
     branches: [main]
   pull_request:
+  issues:
+    types: [opened, reopened, closed, labeled, assigned, unassigned]
+  issue_comment: # "I'm on it" on an issue, or "done" on a pull request
+    types: [created]
+  schedule:
+    - cron: "18,48 * * * *" # community: new pull requests, also from a fork
+    - cron: "41 4 * * 1" # CodeQL, once a week
   workflow_dispatch:
+    inputs:
+      robot:
+        description: Run only the community job
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: cicd-${{ github.ref }}
+  group: ${{ (github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.robot)) && format('cicd-{0}', github.ref) || format('community-{0}', github.event.schedule == '41 4 * * 1') }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   checks:
     name: Checks
+    if: ${{ github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.robot) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -27,7 +45,7 @@ jobs:
 
   test: # the rules of main require a job with this name
     needs: checks
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.robot)) }}
     runs-on: ubuntu-latest
     steps:
       # A skipped job counts as passed in the rules of main, so this one runs and fails instead.
@@ -40,3 +58,63 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install .
       - run: python -m unittest discover -s tests -t .
+
+  codeql:
+    name: CodeQL
+    needs: checks
+    if: ${{ !cancelled() && (github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && !inputs.robot) || github.event.schedule == '41 4 * * 1') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [actions, python]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: "/language:${{ matrix.language }}"
+
+  # Tells the community job in uselupa/lupa that something changed here, so the roadmap board and Slack follow.
+  community:
+    name: Community
+    permissions: {}
+    if: ${{ github.event_name == 'issues' || github.event_name == 'issue_comment' || (github.event_name == 'workflow_dispatch' && inputs.robot) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Start the robot
+        env:
+          # A fine-grained token for uselupa/lupa only, with one permission: Actions, read and write.
+          GH_TOKEN: ${{ secrets.ROBOT_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then echo "no ROBOT_TOKEN: the robot will notice on its own schedule"; exit 0; fi
+          gh workflow run cicd.yml --repo uselupa/lupa --ref main -f robot=true
+
+  # Puts "needs info" on a pull request that does not say how it was tested or whose author did not write on
+  # the issue, assigns the author, and takes the label off again.
+  description:
+    name: Pull request descriptions
+    if: ${{ github.event_name == 'issues' || github.event_name == 'issue_comment' || (github.event_name == 'schedule' && github.event.schedule != '41 4 * * 1') || (github.event_name == 'workflow_dispatch' && inputs.robot) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+      pull-requests: write
+      statuses: write
+    steps:
+      - name: Look at the descriptions
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/uselupa/lupa/contents/.github/scripts/description.py -H "Accept: application/vnd.github.raw" > "$RUNNER_TEMP/description.py"
+          python3 "$RUNNER_TEMP/description.py" "$GITHUB_REPOSITORY"
