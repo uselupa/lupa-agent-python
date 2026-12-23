@@ -1,0 +1,42 @@
+# The one pipeline of this repository. Every Lupa repository has the same file name, the same name and the same flow:
+#   Checks -> test
+# Checks looks at the workflow files, the links in the guides and the Kubernetes manifests in them.
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cicd-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  checks:
+    name: Checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: uselupa/lupa/.github/actions/checks@main
+
+  test: # the rules of main require a job with this name
+    needs: checks
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      # A skipped job counts as passed in the rules of main, so this one runs and fails instead.
+      - name: Stop when the checks failed
+        if: needs.checks.result != 'success'
+        run: exit 1
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python -m pip install .
+      - run: python -m unittest discover -s tests -t .

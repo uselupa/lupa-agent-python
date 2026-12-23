@@ -3,10 +3,10 @@
 name: community
 
 on:
-  # A pull request, also one from a fork, starts ci, and that starts this. Nothing is checked out and
+  # A pull request, also one from a fork, starts CI/CD, and that starts this. Nothing is checked out and
   # nothing from the event is used.
   workflow_run:
-    workflows: [ci, description]
+    workflows: [CI/CD]
     types: [requested]
   issues:
     types: [opened, reopened, closed, labeled, assigned, unassigned]
