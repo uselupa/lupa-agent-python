@@ -8,6 +8,7 @@ Nothing here may ever change what the application does: every failure is swallow
 import collections
 import datetime
 import gc
+import itertools
 import os
 import sys
 import sysconfig
@@ -20,6 +21,7 @@ from . import masking, values
 NEARBY = 8               # a watch on a line without code moves to the next line with code within this many
 MAX_BLOCK_LINES = 60
 MAX_EVENTS = 2000
+MAX_CALLS = 10_000       # calls a block watch keeps apart at the same time
 
 _mon = getattr(sys, "monitoring", None)
 _tool = None
@@ -27,9 +29,11 @@ _lock = threading.RLock()
 _probes = {}             # id -> Probe
 _line_table = {}         # (code, line) -> tuple of probes; replaced as a whole, never changed in place
 _start_table = {}        # code -> tuple of probes, for functions written on one line
+_enter_table = {}        # code -> tuple of block probes that cover it
 _error_files = {}        # file name as the code objects spell it -> probe
 _events = collections.deque(maxlen=MAX_EVENTS)
 _sequence = 0
+_run_numbers = itertools.count(1)
 _busy = threading.local()
 _main_alias = None
 
@@ -73,6 +77,8 @@ class Probe:
         self.hits = 0
         self.skipped = 0
         self.codes = set()
+        self.runs = {}              # for a block: which run each call that is going on belongs to, by its frame
+        self.begins = {}            # function -> the line that begins a new run, when the block is only a part of it
         self._second = 0
         self._in_second = 0
         self._guard = threading.Lock()
@@ -249,6 +255,11 @@ def _place(probe):
         return
     probe.placed = wanted
     probe.codes = {code for places in wanted.values() for code, _ in places}
+    if probe.end_line:
+        for code in probe.codes:
+            lines, _ = lines_of(code)
+            if min(lines) < probe.line:
+                probe.begins[code] = min(line for line in lines if line >= probe.line)
     probe.status = "ACTIVE"
     probe.note = note if note else "watching " + str(len(wanted)) + " lines of the block" if probe.end_line else ""
 
@@ -281,11 +292,13 @@ def tick():
 
 def _rebuild():
     """Brings the tables and the switched-on events in line with the watches that are alive."""
-    global _line_table, _start_table, _error_files
-    lines, starts, errors, per_code = {}, {}, {}, {}
+    global _line_table, _start_table, _enter_table, _error_files
+    lines, starts, enters, errors, per_code = {}, {}, {}, {}, {}
     for probe in _probes.values():
         if probe.status != "ACTIVE":
-            probe.codes = set() if probe.status == "EXPIRED" else probe.codes
+            if probe.status == "EXPIRED":
+                probe.codes = set()
+                probe.runs = {}
             continue
         if probe.kind == "exception":
             module = module_named(probe.module)
@@ -293,6 +306,10 @@ def _rebuild():
                 for name in _spellings(_file_of(module)):
                     errors[name] = probe
             continue
+        if probe.end_line:
+            for code in probe.codes:
+                enters[code] = enters.get(code, ()) + (probe,)
+                per_code[code] = per_code.get(code, 0) | _mon.events.PY_START
         for line, places in probe.placed.items():
             for code, on_def in places:
                 if on_def:
@@ -301,8 +318,8 @@ def _rebuild():
                 else:
                     lines[(code, line)] = lines.get((code, line), ()) + (probe,)
                     per_code[code] = per_code.get(code, 0) | _mon.events.LINE
-    previous = {code for code, _ in _line_table} | set(_start_table)
-    _line_table, _start_table, _error_files = lines, starts, errors
+    previous = {code for code, _ in _line_table} | set(_start_table) | set(_enter_table)
+    _line_table, _start_table, _enter_table, _error_files = lines, starts, enters, errors
     for code in previous - set(per_code):
         _mon.set_local_events(_tool, code, 0)
     for code, wanted in per_code.items():
@@ -338,12 +355,42 @@ def _render(probe, names):
     return "  ".join(name + "=" + (masking.MASK if masking.hidden(name) else values.fmt(item)) for name, item in names.items())
 
 
+def _enter(probe, frame):
+    """A call begins. Its frame stays the same object until it ends, also across an await or a yield."""
+    if len(probe.runs) >= MAX_CALLS:
+        for key in list(probe.runs)[:MAX_CALLS // 10]:
+            probe.runs.pop(key, None)
+    run = probe.runs[id(frame)] = next(_run_numbers)
+    return run
+
+
+def _run_of(probe, frame, line):
+    """The run a line of a block belongs to: one call of the function, or one pass when the block is a part of it, as in a loop."""
+    code = frame.f_code
+    if code.co_name.startswith("<"):
+        # A lambda or a generator expression belongs to the call it is written in, while that call is the one running it.
+        owner = code.co_qualname
+        while owner.rsplit(".", 1)[-1].startswith("<"):
+            owner = owner.rsplit(".", 1)[0]
+        outer = frame.f_back
+        while outer is not None:
+            if outer.f_code.co_qualname == owner and outer.f_code in probe.codes:
+                return probe.runs.get(id(outer)) or _enter(probe, outer)
+            outer = outer.f_back
+    if probe.begins.get(code) == line:
+        return _enter(probe, frame)
+    return probe.runs.get(id(frame)) or _enter(probe, frame)
+
+
 def _record(probe, location, text):
     global _sequence
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
     with _lock:
         _sequence += 1
-        _events.append({"sequence": _sequence, "time": stamp, "probe": probe.id, "location": location, "text": text})
+        event = {"sequence": _sequence, "time": stamp, "probe": probe.id, "location": location, "text": text}
+        if _busy.run:
+            event["run"] = _busy.run  # captures with the same number belong together
+        _events.append(event)
 
 
 def _report(probes, frame, line):
@@ -355,6 +402,7 @@ def _report(probes, frame, line):
         for probe in probes:
             if probe.status != "ACTIVE":
                 continue
+            _busy.run = _run_of(probe, frame, line) if probe.end_line else 0
             if names is None:
                 names = _locals_of(frame)
             if probe.condition is not None and not probe.condition.holds(names):
@@ -375,11 +423,16 @@ def _on_line(code, line):
 
 
 def _on_start(code, offset):
-    placed = _start_table.get(code)
-    if placed is None:
+    placed, entered = _start_table.get(code), _enter_table.get(code)
+    if placed is None and entered is None:
         return _mon.DISABLE
     frame = sys._getframe(1)
-    for probe, line in placed:
+    try:
+        for probe in entered or ():
+            _enter(probe, frame)
+    except Exception:
+        _own_failure()
+    for probe, line in placed or ():
         _report((probe,), frame, line)
 
 
@@ -426,11 +479,13 @@ def _on_unwind(code, offset, error):
             if not probe.try_hit():
                 return
             _busy.counted = probe
+            _busy.error_run = next(_run_numbers)
         elif counted is not probe:
             return                       # another module's watch counted this one
         frame = sys._getframe(1)
         names = _locals_of(frame)
         text = "  ".join(name + "=" + (masking.MASK if masking.hidden(name) else values.fmt(item)) for name, item in names.items())
+        _busy.run = _busy.error_run
         _record(probe, probe.short() + "." + code.co_name + ":" + str(frame.f_lineno), _describe(error) + (" | " + text if text else ""))
     except Exception:
         _own_failure()  # the exception the application raised continues on its way untouched

@@ -71,7 +71,7 @@ class Link:
         events = probes.events_after(self.sent, MAX_EVENTS_PER_SYNC)
         request = {"agent": self.agent, "app": self.app, "host": socket.gethostname(), "pid": os.getpid(), "language": "python",
                    "probes": reports, "masking": masking.rules_version(),
-                   "events": [{"time": event["time"], "probe": event["probe"], "location": event["location"], "text": event["text"]} for event in events]}
+                   "events": [{key: item for key, item in event.items() if key != "sequence"} for event in events]}
         if self.commit:
             request["commit"] = self.commit
         if self.outlines:
