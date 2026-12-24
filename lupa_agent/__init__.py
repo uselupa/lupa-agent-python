@@ -10,7 +10,7 @@ import os
 import sys
 import threading
 
-__version__ = "0.41.1"
+__version__ = "0.42.0"
 
 _link = None
 _settings = None
