@@ -5,6 +5,7 @@ import socket
 import sys
 import threading
 import time
+import urllib.error
 import urllib.request
 import uuid
 
@@ -39,8 +40,10 @@ class Link:
         # A process that has loaded none of the application's own code is a supervisor, a reloader or
         # a helper of the interpreter. It would only show up as an instance that never does anything,
         # so it stays silent until it has something to watch.
+        waited = 0
         while not self.stopped.is_set() and (not probes.application_modules() or _only_reloads()):
-            self.stopped.wait(INTERVAL)
+            waited += 1
+            self.stopped.wait(INTERVAL / 8 if waited < 40 else INTERVAL)  # the program's own code usually comes within a moment
         while not self.stopped.is_set():
             try:
                 probes.tick()
@@ -52,7 +55,7 @@ class Link:
                     self.say("connected to server as application '" + self.app + "'")
             except Exception as failure:
                 if self.connected or not self.complained:
-                    self.say(("lost the server" if self.connected else "cannot reach the server") + ", will keep trying: " + str(failure))
+                    self.say(self.trouble(failure))
                 self.connected = False
                 self.complained = True
             # A watch waiting for its module is placed within a quarter of a second of the import,
@@ -65,6 +68,24 @@ class Link:
                         probes.tick()
                     except Exception:
                         pass
+
+    def trouble(self, failure):
+        """One line for people about why the server cannot be used. The program itself goes on either way."""
+        server = self.url[:-len("/agent/sync")]
+        again = " Trying again every two seconds"
+        if isinstance(failure, urllib.error.HTTPError) and failure.code == 401:
+            return ("the server at " + server + " does not accept this agent key. The right one is in the server's output and in the file "
+                    "agent-key of its data folder." + again)
+        if not server.lower().startswith(("http://", "https://")):
+            return "'" + server + "' is not a server address: it has to begin with http:// or https://, as in http://127.0.0.1:7400"
+        reason = getattr(failure, "reason", failure)
+        if isinstance(reason, socket.gaierror):
+            return "there is no machine with the name in the server address " + server + "." + again
+        if self.connected:
+            return "lost the server at " + server + "." + again + " (" + str(reason) + ")"
+        if isinstance(reason, ConnectionRefusedError):
+            return "nothing answers at " + server + ". Is the Lupa server running there?" + again
+        return "cannot reach the server at " + server + "." + again + " (" + str(reason) + ")"
 
     def sync(self):
         reports = probes.reports() + [{"id": probe_id, "status": "FAILED", "hits": 0, "note": why} for probe_id, why in self.refused.items()]

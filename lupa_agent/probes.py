@@ -8,6 +8,7 @@ Nothing here may ever change what the application does: every failure is swallow
 import collections
 import datetime
 import gc
+import hashlib
 import itertools
 import os
 import sys
@@ -77,6 +78,7 @@ class Probe:
         self.hits = 0
         self.skipped = 0
         self.codes = set()
+        self.code = ""              # stands for the code the watch is placed on
         self.runs = {}              # for a block: which run each call that is going on belongs to, by its frame
         self.begins = {}            # function -> the line that begins a new run, when the block is only a part of it
         self._second = 0
@@ -255,6 +257,7 @@ def _place(probe):
         return
     probe.placed = wanted
     probe.codes = {code for places in wanted.values() for code, _ in places}
+    probe.code = _mark(probe.codes)
     if probe.end_line:
         for code in probe.codes:
             lines, _ = lines_of(code)
@@ -262,6 +265,17 @@ def _place(probe):
                 probe.begins[code] = min(line for line in lines if line >= probe.line)
     probe.status = "ACTIVE"
     probe.note = note if note else "watching " + str(len(wanted)) + " lines of the block" if probe.end_line else ""
+
+
+def _mark(codes):
+    """A short text that stands for some functions and the lines they are on. The server compares it between instances:
+    when it differs, a line number means other code there. Another Python version numbers lines in its own way."""
+    text = hashlib.sha256()
+    for code in sorted(codes, key=lambda one: (one.co_firstlineno, one.co_qualname)):
+        plain = [item for item in code.co_consts if type(item) in (str, int, float, bool)]
+        lines = [line for _, _, line in code.co_lines() if line]
+        text.update(repr((code.co_qualname, lines, code.co_names, code.co_varnames, plain)).encode("utf-8", "replace"))
+    return "python" + ".".join(map(str, sys.version_info[:2])) + ":" + text.hexdigest()[:12]
 
 
 def remove(probe_id):
@@ -497,7 +511,7 @@ def _on_unwind(code, offset, error):
 
 def reports():
     with _lock:
-        return [{"id": probe.id, "status": probe.status, "hits": probe.hits, "note": probe.note} for probe in _probes.values()]
+        return [{"id": probe.id, "status": probe.status, "hits": probe.hits, "note": probe.note, "code": probe.code} for probe in _probes.values()]
 
 
 def known(probe_id):

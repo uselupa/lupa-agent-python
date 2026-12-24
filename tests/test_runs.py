@@ -103,6 +103,22 @@ class RunsTest(unittest.TestCase):
         self.assertLessEqual(len(self.probe.runs), probes.MAX_CALLS)
         self.assertEqual(len(self.runs()), 1)
 
+    def mark(self, source):
+        space = {}
+        exec(compile(source, "orders.py", "exec"), space)
+        return probes._mark({space["f"].__code__})
+
+    def test_the_mark_changes_with_the_code_and_its_place_and_only_then(self):
+        source = "def f(a):\n    b = a + 1\n    return b\n"
+        self.assertEqual(self.mark(source), self.mark(source))
+        self.assertNotEqual(self.mark(source), self.mark("\n" * 6 + source))
+        self.assertNotEqual(self.mark(source), self.mark(source.replace("+ 1", "+ 2")))
+        self.watch(calls.looped)
+        first = self.probe.code
+        other = probes.create(self.id() + "2", "line", "tests.calls", self.first, 0, [], 10, 60, None, 100)
+        self.addCleanup(probes.remove, other.id)
+        self.assertEqual(first, other.code, "a watch that is there already does not change it")
+
 
 if __name__ == "__main__":
     unittest.main()
