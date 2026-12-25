@@ -407,6 +407,13 @@ def _locals_of(frame):
     return names
 
 
+def _scope_of(frame):
+    """Marks a capture made inside a lambda or a comprehension body, the way Java writes Class.lambda,
+    so the line that hands the lambda over reads apart from the body running. Plain scopes add nothing."""
+    name = frame.f_code.co_name
+    return "." + name if name.startswith("<") and name.endswith(">") else ""
+
+
 def _render(probe, names):
     if probe.paths:
         return "  ".join(path.text + "=" + (masking.MASK if path.hidden() else values.fmt(path.read(names))) for path in probe.paths)
@@ -468,7 +475,7 @@ def _report(probes, frame, line):
             if probe.condition is not None and not probe.condition.holds(names):
                 continue
             if probe.try_hit():
-                _record(probe, probe.short() + ":" + str(line), _render(probe, names))
+                _record(probe, probe.short() + _scope_of(frame) + ":" + str(line), _render(probe, names))
     except Exception:
         _own_failure()  # the application must keep running exactly as before
     finally:
