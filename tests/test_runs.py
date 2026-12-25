@@ -56,6 +56,16 @@ class RunsTest(unittest.TestCase):
         self.assertEqual(calls.down(3), 6)
         self.assertEqual(self.lines(), [[0, 1, 2]] * 3)
 
+    def test_calls_that_began_before_the_watch_are_not_put_together(self):
+        begun = [calls.numbers(order) for order in range(1, 9)]
+        for one in begun:
+            next(one)
+        self.watch(calls.numbers)
+        while begun:
+            list(begun.pop())  # ends the call and frees its frame, which the next one may get
+        self.assertEqual(self.lines(), [[2, 3]] * 8)
+        self.assertTrue(all(len({text.split("  ")[0] for _, text in run}) == 1 for run in self.runs()))
+
     def test_coroutines_that_take_turns_keep_their_runs(self):
         self.watch(calls.fetch)
 

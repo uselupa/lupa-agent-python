@@ -9,6 +9,7 @@ import collections
 import datetime
 import gc
 import hashlib
+import inspect
 import itertools
 import os
 import sys
@@ -57,6 +58,7 @@ def _claim_tool():
         _tool = candidate
         _mon.register_callback(_tool, _mon.events.LINE, _on_line)
         _mon.register_callback(_tool, _mon.events.PY_START, _on_start)
+        _mon.register_callback(_tool, _mon.events.PY_RETURN, _on_return)
         _mon.register_callback(_tool, _mon.events.PY_UNWIND, _on_unwind)
         _mon.register_callback(_tool, _mon.events.RAISE, _on_raise)
         return True
@@ -165,7 +167,7 @@ def codes_of(module):
     def walk(code):
         if code in found:
             return
-        found[code] = True
+        found[code] = bool(code.co_flags & inspect.CO_OPTIMIZED)  # the body of a class is code too, but no function
         for constant in code.co_consts:
             if type(constant) is types.CodeType:
                 walk(constant)
@@ -175,7 +177,7 @@ def codes_of(module):
             code = candidate.__code__
             if code.co_filename in names:
                 walk(code)
-    return list(found)
+    return [code for code, function in found.items() if function]
 
 
 def lines_of(code):
@@ -367,7 +369,7 @@ def _rebuild():
         if probe.end_line:
             for code in probe.codes:
                 enters[code] = enters.get(code, ()) + (probe,)
-                per_code[code] = per_code.get(code, 0) | _mon.events.PY_START
+                per_code[code] = per_code.get(code, 0) | _mon.events.PY_START | _mon.events.PY_RETURN
         for line, places in probe.placed.items():
             for code, on_def in places:
                 if on_def:
@@ -502,6 +504,20 @@ def _on_start(code, offset):
         _own_failure()
     for probe, line in placed or ():
         _report((probe,), frame, line)
+
+
+def _on_return(code, offset, value):
+    """A call has ended. Its frame may be used again at once, also for a call that began before the watch was set and so
+    was never seen to begin: that one must not go on in the run of this one."""
+    entered = _enter_table.get(code)
+    if entered is None:
+        return _mon.DISABLE
+    try:
+        key = id(sys._getframe(1))
+        for probe in entered:
+            probe.runs.pop(key, None)
+    except Exception:
+        _own_failure()
 
 
 def _describe(error):

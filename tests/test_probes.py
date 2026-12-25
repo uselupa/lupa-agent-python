@@ -39,6 +39,15 @@ class ProbesTest(unittest.TestCase):
         self.assertIn("api_key=***", text)
         self.assertNotIn("total=", text, "the line has not run yet when it is reported")
 
+    def test_the_body_of_a_class_is_not_listed_as_a_function(self):
+        scope = {"__name__": "tests.target"}
+        source = "class Box:\n    size = 3\n    def open(self):\n        return 1\ndef make():\n    class Inner:\n        def go(self):\n            return 2\n    return Inner\n"
+        exec(compile(source, target.__file__, "exec"), scope)
+        names = {method["name"] for method in probes.outline("tests.target")["methods"]}
+        self.assertIn("make.Inner.go", names)
+        self.assertIn("Box.open", names)
+        self.assertNotIn("make.Inner", names)
+
     def test_paths_choose_what_is_reported(self):
         probe = self.watch(line=target.line_of("work"), paths=["user.name", "user.password", "items.size()", "absent"])
         target.work()
