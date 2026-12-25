@@ -27,12 +27,12 @@ def main():
             print("python -m lupa_agent -m <module> [arguments]", file=sys.stderr)
             return 2
         probes.main_is(arguments[1])
-        lupa_agent.start()
+        lupa_agent.start(launched=True)
         sys.argv = arguments[1:]
         runpy.run_module(arguments[1], run_name="__main__", alter_sys=True)
     else:
         probes.main_is(os.path.splitext(os.path.basename(arguments[0]))[0])
-        lupa_agent.start()
+        lupa_agent.start(launched=True)
         sys.argv = arguments
         sys.path.insert(0, os.path.dirname(os.path.abspath(arguments[0])))
         runpy.run_path(arguments[0], run_name="__main__")

@@ -37,6 +37,8 @@ _sequence = 0
 _run_numbers = itertools.count(1)
 _busy = threading.local()
 _main_alias = None
+_waiting = ()            # watches whose module, or whose function, does not exist yet
+_first = None            # called once, just before the first call into the application's own code
 
 
 def supported():
@@ -304,9 +306,51 @@ def tick():
             _rebuild()
 
 
+def before_first_call(ask):
+    """Has `ask` called before the first function of the application runs. A short script calls its functions long
+    before the agent's own thread has spoken to the server, so the watches are asked for at that moment.
+    While `ask` answers False it is called again."""
+    global _first
+    _roots()  # read now: it imports, and later that could wait for a module the program is importing
+    if _claim_tool():
+        _first = ask
+        with _lock:
+            _rebuild()
+
+
+def _arrives(code, frame):
+    """A function is called for the first time while the agent still waits: the last moment to put a watch on it."""
+    global _first
+    ask = _first
+    if ask is not None and code.co_name != "<module>" and _is_application(code.co_filename):
+        _first = None            # a call that comes while the server is asked goes on at once
+        try:
+            if ask() is False:
+                _first = ask     # a start-up file of the interpreter, not the program yet
+        except Exception:
+            _own_failure()
+    if not _waiting or code.co_name == "<module>":
+        return
+    name = frame.f_globals.get("__name__")
+    name = _main_name() if name == "__main__" else name
+    for probe in _waiting:
+        if probe.module == name and module_named(name) is not None:
+            # Only for the lines of this very function: others in the file may not be defined yet.
+            if probe.kind == "exception" or any(probe.line <= line <= (probe.end_line or probe.line) for line in lines_of(code)[0]):
+                tick()
+                return
+
+
+def _is_application(path):
+    if not path.endswith(".py"):
+        return False
+    real = os.path.realpath(path)
+    return not (real.startswith(_own_folder) or real.startswith(_roots()) or "site-packages" in real or "dist-packages" in real)
+
+
 def _rebuild():
     """Brings the tables and the switched-on events in line with the watches that are alive."""
-    global _line_table, _start_table, _enter_table, _error_files
+    global _line_table, _start_table, _enter_table, _error_files, _waiting
     lines, starts, enters, errors, per_code = {}, {}, {}, {}, {}
     for probe in _probes.values():
         if probe.status != "ACTIVE":
@@ -338,7 +382,9 @@ def _rebuild():
         _mon.set_local_events(_tool, code, 0)
     for code, wanted in per_code.items():
         _mon.set_local_events(_tool, code, wanted)
-    _mon.set_events(_tool, _mon.events.PY_UNWIND | _mon.events.RAISE if errors else 0)
+    _waiting = tuple(probe for probe in _probes.values() if probe.status == "PENDING")
+    _mon.set_events(_tool, (_mon.events.PY_UNWIND | _mon.events.RAISE if errors else 0)
+                    | (_mon.events.PY_START if _waiting or _first else 0))
     _mon.restart_events()  # lines switched off earlier may be watched now
 
 
@@ -437,6 +483,14 @@ def _on_line(code, line):
 
 
 def _on_start(code, offset):
+    if (_waiting or _first) and not getattr(_busy, "on", False):
+        _busy.on = True
+        try:
+            _arrives(code, sys._getframe(1))
+        except Exception:
+            _own_failure()
+        finally:
+            _busy.on = False
     placed, entered = _start_table.get(code), _enter_table.get(code)
     if placed is None and entered is None:
         return _mon.DISABLE
@@ -527,12 +581,16 @@ _library_roots = None
 _own_folder = os.path.dirname(os.path.realpath(__file__)) + os.sep
 
 
-def application_modules():
-    """Names of the loaded modules that are the application's own, without the standard library and installed packages."""
+def _roots():
     global _library_roots
     if _library_roots is None:
         paths = sysconfig.get_paths()
         _library_roots = tuple({os.path.realpath(paths[key]) + os.sep for key in ("stdlib", "platstdlib", "purelib", "platlib") if key in paths})
+    return _library_roots
+
+
+def application_modules():
+    """Names of the loaded modules that are the application's own, without the standard library and installed packages."""
     names = []
     for name, module in list(sys.modules.items()):
         path = _file_of(module) if module is not None else None
@@ -541,7 +599,7 @@ def application_modules():
         real = os.path.realpath(path)
         if real.startswith(_own_folder):
             continue  # the agent's own start-up file
-        if real.startswith(_library_roots) or "site-packages" in real or "dist-packages" in real:
+        if real.startswith(_roots()) or "site-packages" in real or "dist-packages" in real:
             continue
         names.append(_main_name() if name == "__main__" else name)
     return sorted(set(names))[:5000]

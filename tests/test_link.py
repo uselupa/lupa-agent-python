@@ -1,6 +1,12 @@
 """What the agent tells the server, and when."""
+import http.server
 import io
 import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
 import unittest
 import urllib.error
 from unittest import mock
@@ -63,6 +69,53 @@ class Trouble(unittest.TestCase):
     def test_an_unknown_machine(self):
         failure = urllib.error.URLError(link.socket.gaierror(-2, "Name or service not known"))
         self.assertIn("there is no machine with the name", self.said("http://nowhere.invalid:7400", failure))
+
+
+
+class ShortPrograms(unittest.TestCase):
+    """A script that is over before the first regular call to the server."""
+
+    def run_script(self, watches):
+        calls = []
+
+        class Server(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                calls.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+                answer = json.dumps({"probes": watches}).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(answer)))
+                self.end_headers()
+                self.wfile.write(answer)
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Server)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            with tempfile.TemporaryDirectory() as folder:
+                with open(os.path.join(folder, "prices.py"), "w") as file:
+                    file.write("def total(n):\n    all = n\n    for i in range(3):\n        all += i\n    return all\n")
+                with open(os.path.join(folder, "once.py"), "w") as file:
+                    file.write("import prices\nprint(prices.total(5))\n")
+                root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+                done = subprocess.run([sys.executable, "-m", "lupa_agent", "once.py"], cwd=folder, capture_output=True, text=True, timeout=60,
+                                      env={**os.environ, "PYTHONPATH": root, "LUPA_SERVER": "http://127.0.0.1:%d" % server.server_port,
+                                           "LUPA_APP": "once", "LUPA_AGENT_KEY": "k"})
+        finally:
+            server.shutdown()
+            server.server_close()
+        self.assertEqual(done.stdout.strip(), "8", done.stderr)
+        return [event for call in calls for event in call["events"]]
+
+    def test_the_first_call_is_captured_and_sent(self):
+        events = self.run_script([{"id": "p1", "kind": "line", "class": "prices", "line": 4, "maxHits": 50, "rate": 100}])
+        self.assertEqual([event["location"] for event in events], ["prices:4"] * 3)
+
+    def test_a_block_is_one_run(self):
+        events = self.run_script([{"id": "p1", "kind": "line", "class": "prices", "line": 2, "endLine": 5, "maxHits": 60, "rate": 100}])
+        self.assertEqual(events[0]["location"], "prices:2")
+        self.assertEqual(len({event["run"] for event in events}), 1)
 
 
 if __name__ == "__main__":

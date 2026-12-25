@@ -13,6 +13,6 @@ import sys
 if os.environ.get("LUPA_AUTOSTART") == "1" and sys.version_info >= (3, 12):
     try:
         import lupa_agent
-        lupa_agent.start(quiet=os.environ.get("LUPA_QUIET") == "1")
+        lupa_agent.start(quiet=os.environ.get("LUPA_QUIET") == "1", launched=True)
     except Exception:
         pass

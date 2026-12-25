@@ -6,6 +6,7 @@
 or, without touching the code, ``python -m lupa_agent your_script.py`` with LUPA_SERVER, LUPA_APP and
 LUPA_AGENT_KEY in the environment. Needs Python 3.12 or newer and nothing but the standard library.
 """
+import atexit
 import os
 import sys
 import threading
@@ -16,7 +17,7 @@ _link = None
 _settings = None
 
 
-def start(server=None, app=None, key=None, mask=(), show=(), pii=True, quiet=False):
+def start(server=None, app=None, key=None, mask=(), show=(), pii=True, quiet=False, launched=False):
     """Connects this process to a Lupa server. Answers one sentence; never raises, never stops the program."""
     global _link, _settings
     try:
@@ -36,7 +37,11 @@ def start(server=None, app=None, key=None, mask=(), show=(), pii=True, quiet=Fal
         app = app or os.environ.get("LUPA_APP") or "app"
         key = key or os.environ.get("LUPA_AGENT_KEY")
         _settings = (server, app, key, quiet)
+        if launched:
+            # The program has not begun yet: nothing of it may run before the watches are known.
+            probes.before_first_call(lambda: _link is not None and _link.ask_first())
         _begin()
+        atexit.register(_finish)
         if hasattr(os, "register_at_fork"):
             os.register_at_fork(after_in_child=_after_fork)
         return _say("Lupa: connecting to " + server + " as application '" + app + "'", quiet)
@@ -49,6 +54,14 @@ def _begin():
     from . import link
     _link = link.Link(*_settings)
     threading.Thread(target=_link.run, name="lupa-server-link", daemon=True).start()
+
+
+def _finish():
+    try:
+        if _link is not None:
+            _link.finish()
+    except Exception:
+        pass
 
 
 def _after_fork():

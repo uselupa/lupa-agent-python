@@ -31,6 +31,13 @@ class Link:
         self.complained = False
         self.commit = _commit()
         self.stopped = threading.Event()
+        self.turn = threading.Condition()
+        self.wanted = 0            # how many times somebody asked for a call to the server now, and
+        self.served = 0            # how many of them have been answered
+        self.ending = False
+        self.tried = False         # whether a first call to the server has ended, with an answer or without
+        self.reported = ()
+        self.reached = False       # whether the server has ever answered
 
     def say(self, text):
         if not self.quiet:
@@ -43,11 +50,14 @@ class Link:
         waited = 0
         while not self.stopped.is_set() and (not probes.application_modules() or _only_reloads()):
             waited += 1
-            self.stopped.wait(INTERVAL / 8 if waited < 40 else INTERVAL)  # the program's own code usually comes within a moment
+            self.pause(INTERVAL / 8 if waited < 40 else INTERVAL)  # the program's own code usually comes within a moment
         while not self.stopped.is_set():
+            wanted = self.wanted
             try:
                 probes.tick()
                 self.sync()
+                while self.ending and probes.events_after(self.sent, 1):
+                    self.sync()
                 if self.outlines:
                     self.sync()  # someone is waiting for this answer: send it now, not in two seconds
                 if not self.connected:
@@ -58,16 +68,50 @@ class Link:
                     self.say(self.trouble(failure))
                 self.connected = False
                 self.complained = True
+            with self.turn:
+                self.served = wanted
+                self.tried = True
+                self.turn.notify_all()
             # A watch waiting for its module is placed within a quarter of a second of the import,
             # not at the next call to the server.
             for _ in range(8):
-                if self.stopped.wait(INTERVAL / 8):
+                if self.pause(INTERVAL / 8) or self.stopped.is_set():
                     break
                 if probes.waiting():
                     try:
                         probes.tick()
                     except Exception:
                         pass
+
+    def ask_first(self):
+        """Fetches the watches before the first function of the program runs. Waits two seconds at most, and only once.
+        Answers False while nothing of the program has been loaded."""
+        if not self.tried and not self.stopped.is_set() and not _only_reloads():
+            if not probes.application_modules():
+                return False
+            self.soon(2, lambda: self.tried)
+        return True
+
+    def finish(self):
+        """Sends what was captured since the last call when the program ends: a short one is over before the next call."""
+        if self.reached and not self.stopped.is_set() and (probes.events_after(self.sent, 1) or self.reported != _counts()):
+            self.ending = True
+            self.soon(2)
+        self.stopped.set()
+
+    def soon(self, seconds, enough=lambda: False):
+        """Has the agent's own thread call the server now and waits for that. The program's thread never does it itself:
+        it may hold the lock of a module it is importing, and a slow network must not hold it up longer than this."""
+        with self.turn:
+            self.wanted += 1
+            mine = self.wanted
+            self.turn.notify_all()
+            self.turn.wait_for(lambda: self.served >= mine or enough() or self.stopped.is_set(), seconds)
+
+    def pause(self, seconds):
+        """Waits for the next call to the server, or until somebody wants one now."""
+        with self.turn:
+            return self.turn.wait_for(lambda: self.wanted > self.served, seconds)
 
     def trouble(self, failure):
         """One line for people about why the server cannot be used. The program itself goes on either way."""
@@ -88,6 +132,7 @@ class Link:
         return "cannot reach the server at " + server + "." + again + " (" + str(reason) + ")"
 
     def sync(self):
+        counts = _counts()
         reports = probes.reports() + [{"id": probe_id, "status": "FAILED", "hits": 0, "note": why} for probe_id, why in self.refused.items()]
         events = probes.events_after(self.sent, MAX_EVENTS_PER_SYNC)
         request = {"agent": self.agent, "app": self.app, "host": socket.gethostname(), "pid": os.getpid(), "language": "python",
@@ -117,6 +162,8 @@ class Link:
             import lupa_agent
             lupa_agent._link = None
             return
+        self.reported = counts
+        self.reached = True
         if events:
             self.sent = events[-1]["sequence"]
         if self.outlines and "described" in request:
@@ -157,6 +204,10 @@ class Link:
             if report["id"] not in ids:
                 probes.remove(report["id"])
         self.refused = {probe_id: why for probe_id, why in self.refused.items() if probe_id in ids}
+
+
+def _counts():
+    return tuple((report["id"], report["hits"], report["status"]) for report in probes.reports())
 
 
 def _only_reloads():
