@@ -30,6 +30,10 @@ def pair():
     return total(5)
 
 
+def genexpr_sum(items):
+    return sum(i * 2 for i in items)   # mark: genexpr
+
+
 def work():
     user = User()
     items = [10, 20, 30]

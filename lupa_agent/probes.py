@@ -331,10 +331,9 @@ def _locals_of(frame):
 
 
 def _scope_of(frame):
-    """Marks a capture made inside a lambda or a comprehension body, the way Java writes Class.lambda,
-    so the line that hands the lambda over reads apart from the body running. Plain scopes add nothing."""
-    name = frame.f_code.co_name
-    return "." + name if name.startswith("<") and name.endswith(">") else ""
+    """Marks a capture made inside a lambda body as .lambda, matching Java's Class.lambda,
+    so the line that hands the lambda over reads apart from the body running. Other scopes add nothing."""
+    return ".lambda" if frame.f_code.co_name == "<lambda>" else ""
 
 
 def _render(probe, names):

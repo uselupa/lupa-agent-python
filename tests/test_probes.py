@@ -68,7 +68,7 @@ class ProbesTest(unittest.TestCase):
         self.assertEqual(len(assignments), 3)
         self.assertEqual(len(bodies), 6)
         self.assertEqual({location for location, _ in assignments}, {"target:" + str(target.line_of("lambda"))})
-        self.assertEqual({location for location, _ in bodies}, {"target.<lambda>:" + str(target.line_of("lambda"))})
+        self.assertEqual({location for location, _ in bodies}, {"target.lambda:" + str(target.line_of("lambda"))})
 
     def test_a_lambda_in_a_method_and_one_on_two_lines_are_marked(self):
         member = self.watch(line=target.line_of("member_lambda"), hits=100)
@@ -76,17 +76,23 @@ class ProbesTest(unittest.TestCase):
         target.Counter().tick()
         target.pair()
         member_locations = [location for location, _ in self.captured(member)]
-        self.assertIn("target.<lambda>:" + str(target.line_of("member_lambda")), member_locations)
+        self.assertIn("target.lambda:" + str(target.line_of("member_lambda")), member_locations)
         self.assertIn("target:" + str(target.line_of("member_lambda")), member_locations)
         split_locations = [location for location, _ in self.captured(split)]
-        self.assertIn("target.<lambda>:" + str(target.line_of("split_body")), split_locations)
+        self.assertIn("target.lambda:" + str(target.line_of("split_body")), split_locations)
         self.assertNotIn("target:" + str(target.line_of("split_body")), split_locations)
 
     def test_a_module_level_lambda_is_marked(self):
         probe = self.watch(line=target.double.__code__.co_firstlineno, hits=100)
         target.double(4)
         self.assertEqual([location for location, _ in self.captured(probe)],
-                         ["target.<lambda>:" + str(target.double.__code__.co_firstlineno)])
+                         ["target.lambda:" + str(target.double.__code__.co_firstlineno)])
+
+    def test_a_generator_expression_adds_nothing_to_the_location(self):
+        probe = self.watch(line=target.line_of("genexpr"), hits=100)
+        self.assertEqual(target.genexpr_sum([1, 2]), 6)
+        locations = {location for location, _ in self.captured(probe)}
+        self.assertEqual(locations, {"target:" + str(target.line_of("genexpr"))})
 
     def test_generators_and_async_functions(self):
         generator = self.watch(line=target.line_of("generator"))
