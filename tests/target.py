@@ -13,6 +13,27 @@ def one(x): return x + 1
 double = lambda x: x * 2  # noqa: E731
 
 
+def order(items):
+    rate = lambda i: i * 2   # mark: lambda
+    return [rate(i) for i in items]
+
+
+class Counter:
+    def tick(self):
+        inc = lambda: setattr(self, "n", getattr(self, "n", 0) + 1)   # mark: member_lambda
+        inc()
+
+
+def pair():
+    total = lambda x: (   # mark: split_lambda
+        x * 2)            # mark: split_body
+    return total(5)
+
+
+def genexpr_sum(items):
+    return sum(i * 2 for i in items)   # mark: genexpr
+
+
 def work():
     user = User()
     items = [10, 20, 30]
